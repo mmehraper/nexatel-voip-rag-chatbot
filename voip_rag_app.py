@@ -121,14 +121,15 @@ SAMPLE_QUESTIONS = [
 
 def get_secret(key: str) -> str:
     """Resolve API key from Streamlit secrets (Cloud) or environment/.env (local)."""
+    raw = ""
     try:
         if key in st.secrets:
-            val = str(st.secrets[key]).strip()
-            if val:
-                return val
+            raw = str(st.secrets[key])
     except Exception:
         pass
-    return os.getenv(key, "").strip()
+    if not raw:
+        raw = os.getenv(key, "")
+    return raw.strip().strip('"').strip("'")
 
 
 @st.cache_resource(show_spinner="Indexing 3-page VoIP manual into FAISS...")
@@ -224,6 +225,14 @@ def main():
         st.write("OpenAI Key:", "✅ Loaded" if openai_key else "❌ Missing")
         st.write("DeepSeek Key:", "✅ Loaded" if deepseek_key else "❌ Missing")
 
+        with st.expander("Override API keys (optional)"):
+            oai_override = st.text_input("OpenAI API Key", type="password", placeholder="sk-...")
+            ds_override = st.text_input("DeepSeek API Key", type="password", placeholder="sk-...")
+            if oai_override.strip():
+                openai_key = oai_override.strip()
+            if ds_override.strip():
+                deepseek_key = ds_override.strip()
+
         if not openai_key or not deepseek_key:
             st.error(
                 "Missing API keys! Add `OPENAI_API_KEY` and `DEEPSEEK_API_KEY` "
@@ -238,8 +247,17 @@ def main():
             st.session_state.messages = []
             st.rerun()
 
-    # Build/load cached FAISS index
-    vectorstore, chunks = build_vector_store(openai_key)
+    # Build/load cached FAISS index with clear error reporting
+    try:
+        vectorstore, chunks = build_vector_store(openai_key)
+    except Exception as exc:
+        st.error(
+            f"Failed to build FAISS index with OpenAI `text-embedding-3-small`: "
+            f"**{type(exc).__name__}**: {exc}\n\n"
+            "Check that `OPENAI_API_KEY` in Streamlit Cloud **App Settings → Secrets** "
+            "is valid, has no extra spaces/quotes, and has active billing/quota."
+        )
+        st.stop()
 
     with st.sidebar:
         st.divider()
